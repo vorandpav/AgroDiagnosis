@@ -5,12 +5,15 @@ from __future__ import annotations
 import contextvars
 import json
 import logging
-import os
 import sys
 import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+
+from opentelemetry import trace
+
+from src.telemetry import service_name
 
 REQUEST_ID: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
 TASK_ID: contextvars.ContextVar[str | None] = contextvars.ContextVar("task_id", default=None)
@@ -33,16 +36,12 @@ def task_id_context(task_id: str) -> Iterator[None]:
 
 
 def _service_name() -> str:
-    """Return the service name from OTEL_SERVICE_NAME."""
-    return os.environ.get("OTEL_SERVICE_NAME") or "agrodiagnosis"
+    """Return the service name shared with the trace resource."""
+    return service_name()
 
 
 def _trace_and_span_ids() -> tuple[str, str]:
     """Return the current span ids, or dashes when none is active."""
-    try:
-        from opentelemetry import trace
-    except ImportError:
-        return _MISSING, _MISSING
     span_context = trace.get_current_span().get_span_context()
     if not span_context.is_valid:
         return _MISSING, _MISSING

@@ -227,7 +227,7 @@
     },
     {
       "datasource": { "type": "prometheus", "uid": "victoriametrics" },
-      "description": "p50/p95/p99 of api_request_duration_seconds via histogram_quantile.",
+      "description": "p50/p95/p99 of api_request_duration_seconds via histogram_quantile. Excludes /healthz and /api/v1/health.",
       "fieldConfig": {
         "defaults": {
           "color": { "mode": "palette-classic" },
@@ -270,7 +270,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "victoriametrics" },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.50, sum(rate(api_request_duration_seconds_bucket[5m])) by (le))",
+          "expr": "histogram_quantile(0.50, sum(rate(api_request_duration_seconds_bucket{route!~\"^(?:/healthz|/api/v1/health)$\"}[5m])) by (le))",
           "legendFormat": "p50",
           "range": true,
           "refId": "A"
@@ -278,7 +278,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "victoriametrics" },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum(rate(api_request_duration_seconds_bucket[5m])) by (le))",
+          "expr": "histogram_quantile(0.95, sum(rate(api_request_duration_seconds_bucket{route!~\"^(?:/healthz|/api/v1/health)$\"}[5m])) by (le))",
           "legendFormat": "p95",
           "range": true,
           "refId": "B"
@@ -286,7 +286,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "victoriametrics" },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.99, sum(rate(api_request_duration_seconds_bucket[5m])) by (le))",
+          "expr": "histogram_quantile(0.99, sum(rate(api_request_duration_seconds_bucket{route!~\"^(?:/healthz|/api/v1/health)$\"}[5m])) by (le))",
           "legendFormat": "p99",
           "range": true,
           "refId": "C"
@@ -359,7 +359,7 @@
     },
     {
       "datasource": { "type": "prometheus", "uid": "victoriametrics" },
-      "description": "503 share, source publish nacks, and DLQ depth for agrodiagnosis.inference.v1.dlq.",
+      "description": "503 share of non-probe API requests, source publish nacks, and DLQ depth for agrodiagnosis.inference.v1.dlq. Excludes /healthz and /api/v1/health.",
       "fieldConfig": {
         "defaults": {
           "color": { "mode": "palette-classic" },
@@ -415,7 +415,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "victoriametrics" },
           "editorMode": "code",
-          "expr": "(sum(rate(api_requests_total{status=\"503\"}[5m])) or vector(0)) / clamp_min(sum(rate(api_requests_total[5m])), 1e-9)",
+          "expr": "(sum(rate(api_requests_total{status=\"503\",route!~\"^(?:/healthz|/api/v1/health)$\"}[5m])) or vector(0)) / clamp_min(sum(rate(api_requests_total{route!~\"^(?:/healthz|/api/v1/health)$\"}[5m])), 1e-9)",
           "legendFormat": "503 share",
           "range": true,
           "refId": "A"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import os
 from collections.abc import AsyncIterator, Iterator, Mapping
@@ -26,7 +27,10 @@ from src.config import Settings
 from src.inference_worker.consumer import recover_failed_delivery, register_inference_handler
 from src.inference_worker.processing import process_task
 from src.messaging.broker import create_broker, task_queue
-from src.messaging.publishing import publish_inference_task_with_backoff
+from src.messaging.publishing import (
+    publish_evaluate_task_with_backoff,
+    publish_inference_task_with_backoff,
+)
 from src.schemas import InferenceResult, InferenceTask, TaskResult
 from src.telemetry import (
     api_request_duration_view,
@@ -244,3 +248,33 @@ async def test_published_batch_wait_adds_wait_seconds(monkeypatch: pytest.Monkey
     values = _counter_values(data, "source_queue_wait_seconds")
     assert values[()] == pytest.approx(settings.publish_retry_delay_seconds)
     _assert_no_identity_attributes(data)
+
+
+async def test_evaluate_backoff_does_not_record_source_metrics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = Settings(
+        task_queue_soft_limit=1,
+        task_queue_max_length=5,
+        publish_retry_delay_seconds=0.2,
+        evaluation_timeout_seconds=5,
+    )
+    monkeypatch.setattr("src.messaging.publishing.asyncio.sleep", AsyncMock())
+    monkeypatch.setattr(
+        "src.messaging.publishing.queue_depth",
+        AsyncMock(side_effect=[1, 0]),
+    )
+    broker = Mock()
+    broker.publish = AsyncMock()
+    deadline = asyncio.get_running_loop().time() + settings.evaluation_timeout_seconds
+    with _collecting(settings.inference_min_seconds) as reader:
+        await publish_evaluate_task_with_backoff(broker, _task(), settings, deadline=deadline)
+        data = reader.get_metrics_data()
+    if data is None:
+        return
+    for name in (
+        "source_queue_wait_seconds",
+        "source_publish_nacks",
+        "source_tasks_published",
+    ):
+        assert _counter_values(data, name) == {}

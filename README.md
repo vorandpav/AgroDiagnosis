@@ -222,12 +222,15 @@ the OTLP → remote_write path today — only the log↔trace links are guarante
 
 | Rule | Condition | `for` | Why |
 |---|---|---|---|
-| Working queue filled >90% | `rabbitmq_queue_messages{queue="agrodiagnosis.inference.v1"} / 100 > 0.9` | `1m` | One scrape near the hard limit during a burst is noise; sustained near-full means consumers cannot drain |
+| Working queue filled >90% | `rabbitmq_queue_messages{queue="agrodiagnosis.inference.v1"} / TASK_QUEUE_MAX_LENGTH > 0.9` | `1m` | One scrape near the hard limit during a burst is noise; sustained near-full means consumers cannot drain |
 | Messages in inference DLQ | `rabbitmq_queue_messages{queue="agrodiagnosis.inference.v1.dlq"} > 0` | `30s` | Any DLQ message is abnormal; 30s filters a single empty scrape without delaying the demo |
 
-Queue depth panel threshold and the 90% alert assume `TASK_QUEUE_MAX_LENGTH=100`
-(compose default). Soft limit 60 will **not** reach 90% of hard 100 under normal
-batch publish. For the defence queue-alert demo set
+The 90% alert divides queue depth by `TASK_QUEUE_MAX_LENGTH` (the same variable
+the app declares as `x-max-length`). RabbitMQ does not export that limit, so
+the Grafana image substitutes it at start. The queue-depth panel's red line is
+still the compose default of 100; keep it equal to the live hard limit. Soft
+limit 60 will **not** reach 90% of hard 100 under normal batch publish. For
+the defence queue-alert demo set
 `TASK_QUEUE_SOFT_LIMIT=TASK_QUEUE_MAX_LENGTH` (e.g. both `100` or both `30`) so
 the soft ceiling sits on the hard line, then flood the queue.
 

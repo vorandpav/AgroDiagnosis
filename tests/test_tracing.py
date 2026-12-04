@@ -285,8 +285,25 @@ async def test_queue_wait_span_is_child_of_that_task_trace(
     assert waited.context.trace_id == root.context.trace_id
     assert waited.parent is not None
     assert waited.parent.span_id == root.context.span_id
-    assert any(event.name == "queue_reject" for event in waited.events)
+    assert any(event.name == "queue_soft_limit" for event in waited.events)
+    assert all(event.name != "queue_reject" for event in waited.events)
     assert sleeps == [settings.publish_retry_delay_seconds]
+
+
+async def test_queue_wait_span_names_broker_reject(
+    memory_exporter: InMemorySpanExporter,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = Settings(task_queue_soft_limit=10, publish_retry_delay_seconds=0.01)
+    monkeypatch.setattr("src.messaging.publishing.asyncio.sleep", AsyncMock())
+    monkeypatch.setattr("src.messaging.publishing.queue_depth", AsyncMock(return_value=0))
+    broker = Mock()
+    broker.publish = AsyncMock(side_effect=[DeliveryError(Mock(), None), None])
+    await publish_inference_task_with_backoff(broker, _task(), settings)
+    spans = memory_exporter.get_finished_spans()
+    waited = next(span for span in spans if span.name == "queue_wait")
+    assert any(event.name == "queue_reject" for event in waited.events)
+    assert all(event.name != "queue_soft_limit" for event in waited.events)
 
 
 async def test_republish_copies_traceparent_and_keeps_task_headers(

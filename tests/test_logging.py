@@ -13,6 +13,7 @@ import pytest
 from src.config import Settings
 from src.db.database import create_database
 from src.logging_config import HealthAccessFilter, setup_logging, task_id_context
+from src.telemetry import service_name
 
 _REQUIRED_KEYS = {
     "timestamp",
@@ -73,7 +74,7 @@ def test_setup_logging_emits_required_json_fields_and_respects_level(
     assert [record["level"] for record in records] == ["DEBUG", "INFO"]
     for record in records:
         assert set(record) == _REQUIRED_KEYS
-        assert record["service"] == "agrodiagnosis"
+        assert record["service"] == service_name()
         assert record["logger"] == "tests.logging.json"
         assert record["request_id"] == "-"
         assert record["task_id"] == "-"

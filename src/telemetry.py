@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from opentelemetry import context as otel_context
 from opentelemetry import metrics, trace
@@ -14,13 +14,15 @@ from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExp
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation.asyncpg import AsyncPGInstrumentor
 from opentelemetry.instrumentation.system_metrics import SystemMetricsInstrumentor
+from opentelemetry.metrics import Counter, Histogram
+from opentelemetry.metrics._internal.instrument import Gauge
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.metrics.view import ExplicitBucketHistogramAggregation, View
-from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
-from opentelemetry.trace import Status, StatusCode
+from opentelemetry.trace import Span, Status, StatusCode
 
 _INFERENCE_DURATION_FACTORS: tuple[float, ...] = (0.25, 0.5, 1.0, 2.0, 4.0, 8.0)
 _API_DURATION_BOUNDARIES: tuple[float, ...] = (0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0)
@@ -55,6 +57,19 @@ def api_request_duration_view() -> View:
     )
 
 
+def process_resource() -> Resource:
+    """Return the resource shared by traces, metrics, and logs."""
+    return Resource.create()
+
+
+def service_name() -> str:
+    """Return the service name on the process resource."""
+    name = process_resource().attributes.get(SERVICE_NAME)
+    if isinstance(name, str) and name:
+        return name
+    raise RuntimeError("OpenTelemetry resource is missing service.name")
+
+
 def setup_telemetry(inference_min_seconds: float = 1.0) -> None:
     """Install batching OTLP trace and metric providers unless the SDK is disabled.
 
@@ -66,10 +81,12 @@ def setup_telemetry(inference_min_seconds: float = 1.0) -> None:
     """
     if _sdk_disabled():
         return
-    _setup_traces()
-    _setup_metrics(inference_min_seconds)
+    resource = process_resource()
+    _setup_traces(resource)
+    _setup_metrics(inference_min_seconds, resource)
     _instrument_asyncpg()
     _instrument_process_memory()
+    _instruments()
 
 
 def force_flush_telemetry() -> None:
@@ -82,84 +99,124 @@ def force_flush_telemetry() -> None:
         tracer_provider.force_flush()
 
 
+class _BoundInstruments(NamedTuple):
+    """Instruments created once for one meter provider."""
+
+    api_requests: Counter
+    api_request_duration: Histogram
+    tasks_published: Counter
+    publish_nacks: Counter
+    queue_wait_seconds: Counter
+    worker_outcomes: Counter
+    inference_duration: Histogram
+    redeliveries: Counter
+    tasks_in_flight: Gauge
+
+
+_bound_instruments: _BoundInstruments | None = None
+_bound_provider: object | None = None
+
+
+def _instruments() -> _BoundInstruments:
+    """Return instruments created once for the active meter provider."""
+    global _bound_instruments, _bound_provider
+    provider = metrics.get_meter_provider()
+    if _bound_instruments is not None and _bound_provider is provider:
+        return _bound_instruments
+    meter = metrics.get_meter(__name__)
+    _bound_instruments = _BoundInstruments(
+        api_requests=meter.create_counter(
+            "api_requests",
+            description="HTTP requests handled by the API",
+            unit="1",
+        ),
+        api_request_duration=meter.create_histogram(
+            "api_request_duration_seconds",
+            description="HTTP request duration",
+            unit="s",
+        ),
+        tasks_published=meter.create_counter(
+            "source_tasks_published",
+            description="Tasks published by the batch source",
+            unit="1",
+        ),
+        publish_nacks=meter.create_counter(
+            "source_publish_nacks",
+            description="Batch publishes rejected by the broker",
+            unit="1",
+        ),
+        queue_wait_seconds=meter.create_counter(
+            "source_queue_wait_seconds",
+            description="Seconds spent waiting for queue capacity",
+            unit="s",
+        ),
+        worker_outcomes=meter.create_counter(
+            "worker_task_outcomes",
+            description="Inference handler outcomes",
+            unit="1",
+        ),
+        inference_duration=meter.create_histogram(
+            "worker_inference_duration_seconds",
+            description="Time spent in one inference including the configured floor",
+            unit="s",
+        ),
+        redeliveries=meter.create_counter(
+            "worker_redeliveries",
+            description="Tasks delivered again after a failed attempt",
+            unit="1",
+        ),
+        tasks_in_flight=meter.create_gauge(
+            "worker_tasks_in_flight",
+            description="Tasks currently handled by this worker",
+            unit="1",
+        ),
+    )
+    _bound_provider = provider
+    return _bound_instruments
+
+
 def record_api_request(route: str, status_code: int, duration_seconds: float) -> None:
     """Count one HTTP response and record its duration."""
-    meter = metrics.get_meter(__name__)
-    meter.create_counter(
-        "api_requests",
-        description="HTTP requests handled by the API",
-        unit="1",
-    ).add(1, {"route": route, "status": str(status_code)})
-    meter.create_histogram(
-        "api_request_duration_seconds",
-        description="HTTP request duration",
-        unit="s",
-    ).record(duration_seconds, {"route": route})
+    instruments = _instruments()
+    instruments.api_requests.add(1, {"route": route, "status": str(status_code)})
+    instruments.api_request_duration.record(duration_seconds, {"route": route})
 
 
 def record_published_task() -> None:
     """Count one task the batch publisher accepted into the broker."""
-    metrics.get_meter(__name__).create_counter(
-        "source_tasks_published",
-        description="Tasks published by the batch source",
-        unit="1",
-    ).add(1)
+    _instruments().tasks_published.add(1)
 
 
 def record_publish_nack() -> None:
     """Count one broker reject-publish nack of a batch task."""
-    metrics.get_meter(__name__).create_counter(
-        "source_publish_nacks",
-        description="Batch publishes rejected by the broker",
-        unit="1",
-    ).add(1)
+    _instruments().publish_nacks.add(1)
 
 
 def record_queue_wait_seconds(seconds: float) -> None:
     """Add seconds the batch publisher spent waiting on queue pressure."""
-    metrics.get_meter(__name__).create_counter(
-        "source_queue_wait_seconds",
-        description="Seconds spent waiting for queue capacity",
-        unit="s",
-    ).add(seconds)
+    _instruments().queue_wait_seconds.add(seconds)
 
 
 def record_worker_outcome(result: WorkerOutcome) -> None:
     """Count one worker outcome of ok, error, or dlq."""
-    metrics.get_meter(__name__).create_counter(
-        "worker_task_outcomes",
-        description="Inference handler outcomes",
-        unit="1",
-    ).add(1, {"result": result})
+    _instruments().worker_outcomes.add(1, {"result": result})
 
 
 def record_inference_duration(seconds: float) -> None:
     """Record one inference duration, including the configured floor."""
-    metrics.get_meter(__name__).create_histogram(
-        "worker_inference_duration_seconds",
-        description="Time spent in one inference including the configured floor",
-        unit="s",
-    ).record(seconds)
+    _instruments().inference_duration.record(seconds)
 
 
 def record_redelivery() -> None:
     """Count one task delivery after a previous failed attempt."""
-    metrics.get_meter(__name__).create_counter(
-        "worker_redeliveries",
-        description="Tasks delivered again after a failed attempt",
-        unit="1",
-    ).add(1)
+    _instruments().redeliveries.add(1)
 
 
 def adjust_tasks_in_flight(delta: int) -> None:
     """Move the in-flight gauge by delta and publish the new value."""
     global _IN_FLIGHT
     _IN_FLIGHT += delta
-    metrics.get_meter(__name__).create_gauge(
-        "worker_tasks_in_flight",
-        description="Tasks currently handled by this worker",
-        unit="1",
-    ).set(_IN_FLIGHT)
+    _instruments().tasks_in_flight.set(_IN_FLIGHT)
 
 
 def call_in_context[T](parent: Context, work: Callable[[], T]) -> T:
@@ -190,11 +247,10 @@ def one_task_trace() -> Iterator[None]:
 
 
 @contextmanager
-def queue_wait_span() -> Iterator[None]:
-    """Record one broker reject and the following sleep on this task."""
+def queue_wait_span() -> Iterator[Span]:
+    """Open a queue_wait span so the caller can name the pressure."""
     with trace.get_tracer(__name__).start_as_current_span("queue_wait") as span:
-        span.add_event("queue_reject")
-        yield
+        yield span
 
 
 def _sdk_disabled() -> bool:
@@ -202,22 +258,22 @@ def _sdk_disabled() -> bool:
     return os.environ.get("OTEL_SDK_DISABLED", "").strip().lower() == "true"
 
 
-def _setup_traces() -> None:
+def _setup_traces(resource: Resource) -> None:
     """Install the OTLP tracer provider once for this process."""
     if isinstance(trace.get_tracer_provider(), TracerProvider):
         return
-    provider = TracerProvider(resource=Resource.create())
+    provider = TracerProvider(resource=resource)
     provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
     trace.set_tracer_provider(provider)
 
 
-def _setup_metrics(inference_min_seconds: float) -> None:
+def _setup_metrics(inference_min_seconds: float, resource: Resource) -> None:
     """Install the OTLP meter provider and explicit histogram views."""
     if isinstance(metrics.get_meter_provider(), MeterProvider):
         return
     provider = MeterProvider(
         metric_readers=[PeriodicExportingMetricReader(OTLPMetricExporter())],
-        resource=Resource.create(),
+        resource=resource,
         views=[
             inference_duration_view(inference_min_seconds),
             api_request_duration_view(),

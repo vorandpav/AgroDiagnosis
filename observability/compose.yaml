@@ -106,6 +106,7 @@ services:
       GF_INSTALL_PLUGINS: ""
       GF_PLUGINS_PREINSTALL_DISABLED: "true"
       GF_LOG_LEVEL: info
+      TASK_QUEUE_MAX_LENGTH: ${TASK_QUEUE_MAX_LENGTH:-100}
     ports:
       - "127.0.0.1:3000:3000"
     volumes:

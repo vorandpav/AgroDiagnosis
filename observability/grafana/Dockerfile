@@ -16,4 +16,7 @@ RUN apk add --no-cache curl \
     && chmod +x /usr/share/grafana/plugins-bundled/victoriametrics-logs-datasource/victoriametrics_logs_backend_plugin_linux_* \
     && chown -R grafana:root /usr/share/grafana/plugins-bundled \
     && apk del curl
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod 755 /entrypoint.sh
 USER grafana
+ENTRYPOINT ["/entrypoint.sh"]
