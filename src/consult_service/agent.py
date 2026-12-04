@@ -18,6 +18,7 @@ from src.config import Settings
 from src.consult_service.guides import GuideIndex
 from src.consult_service.images import DrawnLeaf, draw_leaves
 from src.consult_service.llm import ChatCompleter, ChatTurn
+from src.consult_service.names import leaf_title
 from src.consult_service.queue import diagnose_crops
 from src.schemas import (
     AdviceStatus,
@@ -42,14 +43,23 @@ _PHASE1_SYSTEM = (
     "углу. Не больше 32 рамок."
 )
 _PHASE2_SYSTEM = (
-    "Ты отвечаешь по-русски о выращивании. Диагноз болезни уже посчитал классификатор, его "
-    "метку не меняешь.\n"
-    "Для листа с advice=cited найди меры в справочнике: один запрос на английском с культурой "
-    "и болезнью, второй — с условиями выращивания из заметки пользователя.\n"
-    "Для листа с advice=withheld не ищи эту болезнь и не советуй лечение; объясни, что "
-    "уверенность классификатора ниже порога.\n"
-    "Запросы короткие, на английском. Не выдумывай препараты: в ответе только то, что вернул "
-    "search_growing_guides, и ссылка на источник."
+    "Ты пишешь один законченный ответ садоводу по-русски: коротко, спокойно, на «вы». "
+    "Это не чат. Пользователь не ответит и не пришлёт следующее сообщение. Не задавай "
+    "вопросов и не предлагай продолжение вроде «хотите, расскажу». В этом же тексте либо "
+    "сразу дай совет, либо сразу напиши, что именно прочитать.\n"
+    "Диагноз уже посчитал классификатор, его метку не меняешь и не оспариваешь.\n"
+    "Для листа с advice=cited найди меры в справочнике. Запрос — короткая английская фраза "
+    "из культуры и болезни, например cherry powdery mildew. Не вставляй в запрос текст "
+    "пользователя и не переводи его заметку целиком.\n"
+    "Для листа с advice=withheld не ищи эту болезнь и не советуй лечение; скажи своими словами, "
+    "что по снимку диагноз неуверенный.\n"
+    "В тексте для человека не пиши advice, cited, withheld, confidence и сырые числа вроде "
+    "0.99. Не копируй метку Plant/Condition и не начинай с неё. Назови культуру и болезнь "
+    "обычными словами. Важную мысль можно выделить **так**. Два-три коротких абзаца. "
+    "Не выдумывай препараты: в ответе только то, что вернул search_growing_guides.\n"
+    "После ответа, с новой строки, напиши SOURCES: и ниже только те source_url, на которые "
+    "ты реально опирался. Адрес копируй из результатов поиска. Не перечисляй куски, которые "
+    "не использовал. Если совет не из справочника, оставь после SOURCES: пусто."
 )
 _PHASE1_TOOLS: list[dict[str, object]] = [
     {
@@ -99,7 +109,10 @@ _SEARCH_TOOLS: list[dict[str, object]] = [
         "type": "function",
         "function": {
             "name": "search_growing_guides",
-            "description": "Search the English growing-guide index.",
+            "description": (
+                "Search the English growing-guide index. "
+                "query is a short crop and disease phrase, not the user's message."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {"query": {"type": "string"}},
@@ -285,31 +298,40 @@ def _has_cited_leaf(leaves: list[LeafView]) -> bool:
     return any(leaf.advice is AdviceStatus.cited for leaf in leaves)
 
 
-def _english_label_query(label: str, note: str) -> str:
-    """Build one search from the classifier label and the user note."""
+def _english_label_query(label: str) -> str:
+    """Build a short English search from the classifier label."""
     crop, separator, disease = label.partition("/")
     if separator:
         crop_words = crop.replace("_", " ").strip().lower()
         disease_words = disease.replace("_", " ").strip().lower()
         if disease_words.startswith(f"{crop_words} "):
-            phrase = disease_words
-        else:
-            phrase = f"{crop_words} {disease_words}".strip()
-    else:
-        phrase = label.replace("_", " ").strip().lower()
-    extra = note.strip()
-    if not extra:
-        return phrase
-    return f"{phrase} {extra}"
+            return disease_words
+        return f"{crop_words} {disease_words}".strip()
+    return label.replace("_", " ").strip().lower()
 
 
 def _must_search_message(query: str) -> str:
     """Tell the model the answer is invalid until this search runs."""
     return (
         "Ответ без поиска недействителен. Вызови search_growing_guides один раз "
-        "с английской культурой и болезнью из метки и с заметкой пользователя. "
+        "короткой английской фразой из культуры и болезни. Не копируй заметку пользователя. "
         f"Запрос: {query}"
     )
+
+
+def _answer_and_sources(text: str, citations: list[GuideHit]) -> tuple[str, list[GuideHit]]:
+    """Hide the SOURCES block and keep only the hits whose URL it lists."""
+    message, marker, tail = text.rpartition("SOURCES:")
+    if not marker:
+        return text.strip(), []
+    listed = {
+        line.strip().lstrip("-•").strip().rstrip(".,);")
+        for line in tail.splitlines()
+        if line.strip().lstrip("-•").strip().startswith("http")
+    }
+    keys = {url.rstrip("/") for url in listed}
+    used = [hit for hit in citations if hit.source_url.rstrip("/") in keys]
+    return message.strip(), used
 
 
 def _shown_hits(hits: list[GuideHit]) -> str:
@@ -427,7 +449,6 @@ def _search_until_text(
 
 def _require_cited_search(
     text: str,
-    note: str,
     leaves: list[LeafView],
     messages: list[dict[str, object]],
     settings: Settings,
@@ -439,15 +460,16 @@ def _require_cited_search(
 ) -> tuple[str, list[str], list[GuideHit]]:
     """Demand one search for a cited leaf, then search the label if needed."""
     label = next(leaf.label for leaf in leaves if leaf.advice is AdviceStatus.cited)
-    query = _english_label_query(label, note)
+    query = _english_label_query(label)
     messages.append({"role": "assistant", "content": text})
     messages.append({"role": "user", "content": _must_search_message(query)})
     turn = chat.complete(messages, _SEARCH_TOOLS)
     if _record_search_turn(turn, messages, settings, guides, queries, citations, seen):
         answer = _search_until_text(messages, settings, guides, chat, queries, citations, seen)
-        return answer, queries, citations
+        message, used = _answer_and_sources(answer, citations)
+        return message, queries, used
     _store_hits(query, settings, guides, queries, citations, seen)
-    return text, queries, citations
+    return text, queries, []
 
 
 def _explain(
@@ -464,10 +486,10 @@ def _explain(
     seen: set[tuple[str, str, str]] = set()
     text = _search_until_text(messages, settings, guides, chat, queries, citations, seen)
     if queries or not _has_cited_leaf(leaves):
-        return text, queries, citations
+        message, used = _answer_and_sources(text, citations)
+        return message, queries, used
     return _require_cited_search(
         text,
-        note,
         leaves,
         messages,
         settings,
@@ -486,7 +508,7 @@ def _annotated_png(image: Image.Image, leaves: list[LeafView]) -> str:
         [
             DrawnLeaf(
                 box=leaf.bbox,
-                caption=f"{leaf.label} {leaf.confidence:.2f}",
+                caption=leaf_title(leaf.label),
                 advice=leaf.advice,
             )
             for leaf in leaves

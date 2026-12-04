@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 
 from src.config import Settings
-from src.consult_service.agent import run_consult
+from src.consult_service.agent import _answer_and_sources, run_consult
 from src.consult_service.guides import GuideIndex
 from src.consult_service.llm import ChatTurn, ToolCall
 from src.schemas import (
@@ -106,6 +106,32 @@ def _submit_turn() -> ChatTurn:
     )
 
 
+def test_sources_block_drops_hits_the_answer_did_not_use() -> None:
+    """The page lists a guide only when the answer names its URL."""
+    apple = GuideHit(
+        source_url="https://example.test/apple",
+        crop="Apple",
+        disease="Cedar apple rust",
+        section=GuideSection.symptoms,
+        text="Cedar hosts the rust.",
+        score=0.2,
+    )
+    corn = GuideHit(
+        source_url="https://example.test/corn",
+        crop="Corn",
+        disease="Common rust",
+        section=GuideSection.symptoms,
+        text="Rust pustules on corn.",
+        score=0.07,
+    )
+    message, used = _answer_and_sources(
+        "Это ржавчина яблони.\n\nSOURCES:\nhttps://example.test/apple",
+        [apple, corn],
+    )
+    assert message == "Это ржавчина яблони."
+    assert used == [apple]
+
+
 async def test_reject_does_not_publish(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -168,7 +194,14 @@ async def test_submit_then_search(
                     )
                 ]
             ),
-            ChatTurn(content="Держите листья сухими."),
+            ChatTurn(
+                content=(
+                    "Держите листья сухими.\n\n"
+                    "SOURCES:\n"
+                    "https://example.test/leaf-mold\n"
+                    "https://example.test/corn"
+                )
+            ),
         ]
     )
     response = await run_consult(
@@ -264,10 +297,9 @@ async def test_cited_answer_without_search_still_cites(
     )
     assert response.status is ConsultStatus.diagnosed
     assert response.message == "Держите листья сухими."
-    assert response.queries == ["apple scab теплица, поливаю по листьям"]
+    assert response.queries == ["apple scab"]
     assert guides.queries == response.queries
-    assert len(response.citations) == 1
-    assert response.citations[0].disease == "Leaf mold"
+    assert response.citations == []
     nudge = json.dumps(chat.seen[-1], ensure_ascii=False)
     assert "search_growing_guides" in nudge
     assert response.queries[0] in nudge

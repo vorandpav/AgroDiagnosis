@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
-from PIL import Image, ImageDraw
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel
 
 from src.schemas import AdviceStatus, LeafBox
 
-_CITED_RGB = (34, 139, 34)
+_CITED_RGB = (37, 99, 235)
 _WITHHELD_RGB = (204, 122, 0)
+_PLATE_RGB = (255, 255, 255)
 _STROKE = 4
+_FONT_PATH = Path(__file__).resolve().parent / "fonts" / "DejaVuSans.ttf"
+_fonts: dict[int, ImageFont.FreeTypeFont] = {}
 
 
 class DrawnLeaf(BaseModel):
@@ -49,11 +54,23 @@ def crop_box(image: Image.Image, box: LeafBox) -> Image.Image:
     return image.crop((left, upper, right, lower))
 
 
+def _caption_font(image_width: int) -> ImageFont.FreeTypeFont:
+    """Load a Cyrillic face sized to the photo."""
+    size = min(32, max(16, image_width // 28))
+    cached = _fonts.get(size)
+    if cached is not None:
+        return cached
+    face = ImageFont.truetype(_FONT_PATH, size=size)
+    _fonts[size] = face
+    return face
+
+
 def draw_leaves(image: Image.Image, leaves: list[DrawnLeaf]) -> Image.Image:
     """Draw each original box and caption. The source image is not modified."""
     canvas = image.copy()
     draw = ImageDraw.Draw(canvas)
     width, height = canvas.size
+    font = _caption_font(width)
     for leaf in leaves:
         color = _CITED_RGB if leaf.advice is AdviceStatus.cited else _WITHHELD_RGB
         left = int(leaf.box.x_min * width)
@@ -61,6 +78,12 @@ def draw_leaves(image: Image.Image, leaves: list[DrawnLeaf]) -> Image.Image:
         right = int(leaf.box.x_max * width)
         lower = int(leaf.box.y_max * height)
         draw.rectangle((left, upper, right, lower), outline=color, width=_STROKE)
-        text_y = upper - 14 if upper >= 14 else upper + 2
-        draw.text((left + 2, text_y), leaf.caption, fill=color)
+        text_y = max(4, upper - font.size - 8)
+        origin = (left + 6, text_y)
+        text_box = draw.textbbox(origin, leaf.caption, font=font)
+        draw.rectangle(
+            (text_box[0] - 4, text_box[1] - 2, text_box[2] + 4, text_box[3] + 2),
+            fill=_PLATE_RGB,
+        )
+        draw.text(origin, leaf.caption, fill=color, font=font)
     return canvas

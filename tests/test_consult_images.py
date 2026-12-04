@@ -4,6 +4,7 @@ from PIL import Image
 
 from src.consult_service.images import (
     DrawnLeaf,
+    _caption_font,
     advice_for_confidence,
     crop_box,
     draw_leaves,
@@ -37,12 +38,18 @@ def test_draw_changes_pixels_inside_the_original_box() -> None:
         image,
         [DrawnLeaf(box=box, caption="Tomato/Leaf_mold 0.91", advice=AdviceStatus.cited)],
     )
-    assert drawn.getpixel((20, 20)) == (34, 139, 34)
+    assert drawn.getpixel((20, 20)) == (37, 99, 235)
     withheld = draw_leaves(
         image,
         [DrawnLeaf(box=box, caption="Tomato/Leaf_mold 0.40", advice=AdviceStatus.withheld)],
     )
     assert withheld.getpixel((20, 20)) == (204, 122, 0)
+
+
+def test_caption_font_has_cyrillic_glyphs() -> None:
+    """The face can draw a Russian caption instead of empty boxes."""
+    font = _caption_font(800)
+    assert font.getbbox("Я")[2] > 8
 
 
 def test_advice_follows_the_threshold() -> None:
