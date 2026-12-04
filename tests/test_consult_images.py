@@ -2,14 +2,14 @@
 
 from PIL import Image
 
-from src.schemas import AdviceStatus, LeafBox
-from src.services.consult_images import (
+from src.consult_service.images import (
     DrawnLeaf,
     advice_for_confidence,
     crop_box,
     draw_leaves,
     pad_box,
 )
+from src.schemas import AdviceStatus, LeafBox
 
 
 def test_padding_grows_the_box_and_stays_inside_the_frame() -> None:

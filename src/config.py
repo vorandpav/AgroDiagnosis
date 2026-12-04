@@ -83,6 +83,17 @@ class Settings(BaseSettings):
     consult_search_top_k: int = Field(default=4, ge=1)
     consult_max_searches: int = Field(default=4, ge=1)
     consult_timeout_seconds: float = Field(default=120.0, gt=0)
+    consult_host: str = "0.0.0.0"
+    consult_port: int = Field(
+        default=8002,
+        gt=0,
+        lt=65536,
+        description="HTTP port of the consult process.",
+    )
+    consult_service_url: str = Field(
+        default="http://127.0.0.1:8002",
+        description="Base URL the API uses to reach the consult process.",
+    )
     inference_min_seconds: float = Field(default=1.0, ge=0, allow_inf_nan=False)
     publish_timeout_seconds: float = Field(default=5.0, gt=0, allow_inf_nan=False)
     publish_retry_delay_seconds: float = Field(

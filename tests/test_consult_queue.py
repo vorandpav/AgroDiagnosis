@@ -9,9 +9,9 @@ from faststream.rabbit import RabbitBroker
 from PIL import Image
 
 from src.config import Settings
+from src.consult_service.queue import diagnose_crops
 from src.exceptions import QueueFullError
 from src.schemas import AdviceStatus, InferenceResult, InferenceTask, LeafBox, TaskResult
-from src.services.consult_queue import diagnose_crops
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -55,8 +55,8 @@ async def test_diagnose_crops_publishes_one_task_per_box(
             task_ids[1]: _result(task_ids[1], "Tomato/healthy", 0.40),
         }
 
-    monkeypatch.setattr("src.services.consult_queue.publish_inference_task", publish)
-    monkeypatch.setattr("src.services.consult_queue.wait_for_task_results", wait)
+    monkeypatch.setattr("src.consult_service.queue.publish_inference_task", publish)
+    monkeypatch.setattr("src.consult_service.queue.wait_for_task_results", wait)
     leaves = await diagnose_crops(
         Image.new("RGB", (40, 40), "green"),
         [
@@ -84,7 +84,7 @@ async def test_queue_full_deletes_the_crop(
         del broker, task, settings
         raise QueueFullError("Task queue hard limit rejected publish")
 
-    monkeypatch.setattr("src.services.consult_queue.publish_inference_task", publish)
+    monkeypatch.setattr("src.consult_service.queue.publish_inference_task", publish)
     with pytest.raises(QueueFullError):
         await diagnose_crops(
             Image.new("RGB", (40, 40), "green"),

@@ -11,11 +11,11 @@ from faststream.rabbit import RabbitBroker
 from PIL import Image
 
 from src.config import Settings
+from src.consult_service.images import advice_for_confidence, crop_box, pad_box
 from src.db.task_results import wait_for_task_results
 from src.exceptions import QueueFullError
 from src.messaging.publishing import publish_inference_task
 from src.schemas import InferenceTask, LeafBox, LeafView
-from src.services.consult_images import advice_for_confidence, crop_box, pad_box
 
 
 async def diagnose_crops(

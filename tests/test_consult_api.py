@@ -1,4 +1,6 @@
-"""HTTP consult submission."""
+"""The API checks an upload and forwards it to the consult process."""
+
+from __future__ import annotations
 
 import io
 import json
@@ -6,13 +8,13 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 from asgi_lifespan import LifespanManager
 from httpx import ASGITransport, AsyncClient
 from PIL import Image
 
 from src.app import app
-from src.exceptions import QueueFullError
 from src.schemas import ConsultResponse
 
 
@@ -20,7 +22,7 @@ from src.schemas import ConsultResponse
 async def consult_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[AsyncClient]:
-    """App client with a fake broker and no gateway key unless a test sets one."""
+    """App client whose lifespan does not touch Postgres or RabbitMQ."""
     monkeypatch.setenv("TASK_STORAGE_DIR", str(tmp_path))
     monkeypatch.setattr("src.services.health.probe_mlflow_tracking", lambda _uri: None)
 
@@ -31,19 +33,13 @@ async def consult_client(
     broker.publish = AsyncMock()
     monkeypatch.setattr("src.app.create_broker", lambda _settings: broker)
 
-    pool = Mock()
     database = Mock()
-    database.pool = pool
+    database.pool = Mock()
     database.declare_table = AsyncMock()
     database.close = AsyncMock()
     monkeypatch.setattr("src.app.create_database", AsyncMock(return_value=database))
 
     async with LifespanManager(app):
-        app.state.broker = broker
-        app.state.db_pool = pool
-        app.state.settings = app.state.settings.model_copy(
-            update={"task_storage_dir": tmp_path, "llm_api_key": ""}
-        )
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as http:
             yield http
@@ -55,12 +51,51 @@ def _png_bytes() -> bytes:
     return buffer.getvalue()
 
 
-def _allow_gateway() -> None:
-    app.state.settings = app.state.settings.model_copy(update={"llm_api_key": "test-key"})
+class _Upstream:
+    def __init__(
+        self,
+        status_code: int,
+        payload: dict[str, object],
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.status_code = status_code
+        self._payload = payload
+        self.headers = headers or {}
+
+    def json(self) -> dict[str, object]:
+        return self._payload
+
+
+class _Client:
+    def __init__(self, upstream: _Upstream) -> None:
+        self._upstream = upstream
+
+    async def __aenter__(self) -> _Client:
+        return self
+
+    async def __aexit__(self, *_args: object) -> None:
+        return None
+
+    async def post(
+        self,
+        url: str,
+        files: object,
+        data: object,
+        headers: dict[str, str],
+    ) -> _Upstream:
+        del url, files, data, headers
+        return self._upstream
+
+
+def _patch_upstream(monkeypatch: pytest.MonkeyPatch, upstream: _Upstream) -> None:
+    def _factory(*_args: object, **_kwargs: object) -> _Client:
+        return _Client(upstream)
+
+    monkeypatch.setattr("src.services.consult_client.httpx.AsyncClient", _factory)
 
 
 async def test_post_consult_rejects_an_empty_file(consult_client: AsyncClient) -> None:
-    """An empty upload is a client error."""
+    """An empty upload is a client error and is not forwarded."""
     response = await consult_client.post(
         "/api/v1/consult",
         files={"file": ("leaf.png", b"", "image/png")},
@@ -79,39 +114,14 @@ async def test_post_consult_rejects_a_long_note(consult_client: AsyncClient) -> 
     assert response.status_code == 400
 
 
-async def test_post_consult_requires_a_gateway_key(
+async def test_post_consult_returns_the_consult_body(
     consult_client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A configured key is required before the agent runs."""
-
-    async def explode(*args: object, **kwargs: object) -> ConsultResponse:
-        del args, kwargs
-        raise AssertionError("run_consult was called")
-
-    monkeypatch.setattr("src.api.consult.run_consult", explode)
-    response = await consult_client.post(
-        "/api/v1/consult",
-        files={"file": ("leaf.png", _png_bytes(), "image/png")},
-    )
-    assert response.status_code == 503
-    assert response.json()["detail"] == "LLM gateway is not configured"
-
-
-async def test_post_consult_returns_a_rejection(
-    consult_client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A domain rejection is HTTP 200 with the consult body."""
-    _allow_gateway()
+    """A diagnosed or rejected body from the consult process is HTTP 200."""
     payload = json.loads(Path("tests/fixtures/consult_rejected.json").read_text(encoding="utf-8"))
-    expected = ConsultResponse.model_validate(payload)
-
-    async def reject(*args: object, **kwargs: object) -> ConsultResponse:
-        del args, kwargs
-        return expected
-
-    monkeypatch.setattr("src.api.consult.run_consult", reject)
+    ConsultResponse.model_validate(payload)
+    _patch_upstream(monkeypatch, _Upstream(200, payload))
     response = await consult_client.post(
         "/api/v1/consult",
         files={"file": ("leaf.png", _png_bytes(), "image/png")},
@@ -120,22 +130,54 @@ async def test_post_consult_returns_a_rejection(
     assert response.json()["status"] == "rejected"
 
 
-async def test_post_consult_maps_a_full_queue(
+async def test_post_consult_passes_a_full_queue(
     consult_client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A full inference queue is the same 503 envelope as POST /tasks."""
-    _allow_gateway()
-
-    async def full(*args: object, **kwargs: object) -> ConsultResponse:
-        del args, kwargs
-        raise QueueFullError("Task queue hard limit rejected publish")
-
-    monkeypatch.setattr("src.api.consult.run_consult", full)
+    """A 503 from the consult process keeps its detail and Retry-After."""
+    _patch_upstream(
+        monkeypatch,
+        _Upstream(503, {"detail": "Task queue is full"}, {"retry-after": "5"}),
+    )
     response = await consult_client.post(
         "/api/v1/consult",
         files={"file": ("leaf.png", _png_bytes(), "image/png")},
     )
     assert response.status_code == 503
     assert response.json() == {"detail": "Task queue is full"}
-    assert response.headers["retry-after"]
+    assert response.headers["retry-after"] == "5"
+
+
+async def test_post_consult_reports_a_down_service(
+    consult_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A connection failure is the same 503 envelope as other dependency outages."""
+
+    class _Down:
+        async def __aenter__(self) -> _Down:
+            return self
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+        async def post(
+            self,
+            url: str,
+            files: object,
+            data: object,
+            headers: dict[str, str],
+        ) -> _Upstream:
+            del url, files, data, headers
+            raise httpx.ConnectError("connection refused")
+
+    def _factory(*_args: object, **_kwargs: object) -> _Down:
+        return _Down()
+
+    monkeypatch.setattr("src.services.consult_client.httpx.AsyncClient", _factory)
+    response = await consult_client.post(
+        "/api/v1/consult",
+        files={"file": ("leaf.png", _png_bytes(), "image/png")},
+    )
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Consult service is unavailable"

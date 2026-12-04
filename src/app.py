@@ -24,7 +24,6 @@ from src.messaging.broker import (
     evaluate_task_queue,
     task_queue,
 )
-from src.services.guides import load_guide_index
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +48,6 @@ def create_app() -> FastAPI:
         telemetry.setup_telemetry(settings.inference_min_seconds)
 
         app.state.settings = settings
-        app.state.guide_index = load_guide_index(settings.guides_dir)
 
         database = await create_database(settings)
         await database.declare_table(initialize_results)

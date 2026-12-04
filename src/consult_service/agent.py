@@ -15,6 +15,10 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field, ValidationError
 
 from src.config import Settings
+from src.consult_service.guides import GuideIndex
+from src.consult_service.images import DrawnLeaf, draw_leaves
+from src.consult_service.llm import ChatCompleter, ChatTurn
+from src.consult_service.queue import diagnose_crops
 from src.schemas import (
     AdviceStatus,
     ConsultResponse,
@@ -23,10 +27,6 @@ from src.schemas import (
     LeafBox,
     LeafView,
 )
-from src.services.consult_images import DrawnLeaf, draw_leaves
-from src.services.consult_llm import ChatCompleter, ChatTurn
-from src.services.consult_queue import diagnose_crops
-from src.services.guides import GuideIndex
 
 log = logging.getLogger(__name__)
 

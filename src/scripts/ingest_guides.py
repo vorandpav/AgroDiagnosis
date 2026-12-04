@@ -7,8 +7,8 @@ import re
 import urllib.request
 from pathlib import Path
 
-from src.services.guide_sources import GUIDE_SOURCES
-from src.services.guides import separate_inline_headings, split_guide_text, write_chunk
+from src.consult_service.guides import separate_inline_headings, split_guide_text, write_chunk
+from src.consult_service.sources import GUIDE_SOURCES
 
 _ARTICLE_START = frozenset(
     {

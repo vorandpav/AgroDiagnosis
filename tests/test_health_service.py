@@ -142,6 +142,26 @@ async def test_check_worker_unavailable_when_healthz_down(
     assert "Inference worker is unavailable" in (dependency.detail or "")
 
 
+async def test_check_consult_healthy_when_healthz_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(health_service, "probe_worker_health", lambda _url: None)
+    settings = Settings(consult_service_url="http://127.0.0.1:8002")
+    dependency = await health_service.check_consult(settings)
+    assert dependency.status is HealthStatus.healthy
+    assert "8002/healthz" in (dependency.detail or "")
+
+
+async def test_check_consult_unavailable_when_healthz_down(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _raise(_url: str) -> None:
+        raise urllib.error.URLError("Connection refused")
+
+    monkeypatch.setattr(health_service, "probe_worker_health", _raise)
+    dependency = await health_service.check_consult(Settings())
+    assert dependency.status is HealthStatus.unavailable
+    assert dependency.detail == "Consult service is unavailable"
+
+
 async def test_build_report_degraded_when_dependency_down(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -160,3 +180,4 @@ async def test_build_report_degraded_when_dependency_down(
     assert report.dependencies["mlflow"].status is HealthStatus.healthy
     assert report.dependencies["rabbitmq"].status is HealthStatus.healthy
     assert report.dependencies["worker"].status is HealthStatus.healthy
+    assert report.dependencies["consult"].status is HealthStatus.healthy

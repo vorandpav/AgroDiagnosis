@@ -10,6 +10,9 @@ import pytest
 from PIL import Image
 
 from src.config import Settings
+from src.consult_service.agent import run_consult
+from src.consult_service.guides import GuideIndex
+from src.consult_service.llm import ChatTurn, ToolCall
 from src.schemas import (
     AdviceStatus,
     ConsultStatus,
@@ -18,9 +21,6 @@ from src.schemas import (
     LeafBox,
     LeafView,
 )
-from src.services.consult_agent import run_consult
-from src.services.consult_llm import ChatTurn, ToolCall
-from src.services.guides import GuideIndex
 
 
 class ScriptedChat:
@@ -116,7 +116,7 @@ async def test_reject_does_not_publish(
         del args, kwargs
         raise AssertionError("crops were published")
 
-    monkeypatch.setattr("src.services.consult_agent.diagnose_crops", explode)
+    monkeypatch.setattr("src.consult_service.agent.diagnose_crops", explode)
     chat = ScriptedChat(
         [
             ChatTurn(
@@ -155,7 +155,7 @@ async def test_submit_then_search(
         del args, kwargs
         return [_leaf()]
 
-    monkeypatch.setattr("src.services.consult_agent.diagnose_crops", crops)
+    monkeypatch.setattr("src.consult_service.agent.diagnose_crops", crops)
     chat = ScriptedChat(
         [
             _submit_turn(),
@@ -214,7 +214,7 @@ async def test_explanation_failure_keeps_the_diagnosis(
         del args, kwargs
         return [_leaf()]
 
-    monkeypatch.setattr("src.services.consult_agent.diagnose_crops", crops)
+    monkeypatch.setattr("src.consult_service.agent.diagnose_crops", crops)
     chat = _ExplainFails([_submit_turn()])
     response = await run_consult(
         _png_bytes(),
@@ -242,7 +242,7 @@ async def test_cited_answer_without_search_still_cites(
         del args, kwargs
         return [_leaf().model_copy(update={"label": "Apple/Apple_scab"})]
 
-    monkeypatch.setattr("src.services.consult_agent.diagnose_crops", crops)
+    monkeypatch.setattr("src.consult_service.agent.diagnose_crops", crops)
     note = "теплица, поливаю по листьям"
     chat = ScriptedChat(
         [
@@ -283,7 +283,7 @@ async def test_too_many_leaves_fails_after_two_tool_errors(
         del args, kwargs
         raise AssertionError("crops were published")
 
-    monkeypatch.setattr("src.services.consult_agent.diagnose_crops", explode)
+    monkeypatch.setattr("src.consult_service.agent.diagnose_crops", explode)
     arguments = json.dumps(
         {"leaves": [{"x_min": 0.0, "y_min": 0.0, "x_max": 0.1, "y_max": 0.1}] * 33}
     )

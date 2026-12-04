@@ -4,9 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from src.schemas import GuideChunk, GuideSection
-from src.services.guide_sources import REQUIRED_DISEASE_NEEDLES
-from src.services.guides import (
+from src.consult_service.guides import (
     GuideIndex,
     chunk_prefix,
     load_chunks,
@@ -14,6 +12,8 @@ from src.services.guides import (
     split_guide_text,
     write_chunk,
 )
+from src.consult_service.sources import REQUIRED_DISEASE_NEEDLES
+from src.schemas import GuideChunk, GuideSection
 
 _PAGE = """
 Site navigation

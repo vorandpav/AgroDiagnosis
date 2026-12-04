@@ -97,6 +97,23 @@ async def check_worker(settings: Settings) -> DependencyHealth:
     )
 
 
+async def check_consult(settings: Settings) -> DependencyHealth:
+    """Probe the consult process liveness endpoint."""
+    health_url = f"{settings.consult_service_url.rstrip('/')}/healthz"
+    try:
+        await asyncio.to_thread(probe_worker_health, health_url)
+    except (OSError, TimeoutError, urllib.error.URLError) as exc:
+        log.warning("Consult health check failed: %s", exc)
+        return DependencyHealth(
+            status=HealthStatus.unavailable,
+            detail="Consult service is unavailable",
+        )
+    return DependencyHealth(
+        status=HealthStatus.healthy,
+        detail=f"Consult service reachable at {health_url}",
+    )
+
+
 async def build_report(
     pool: Pool,
     settings: Settings,
@@ -109,6 +126,7 @@ async def build_report(
         "mlflow": await check_mlflow(settings),
         "rabbitmq": await check_rabbitmq(broker, settings),
         "worker": await check_worker(settings),
+        "consult": await check_consult(settings),
     }
     healthy = all(dep.status is HealthStatus.healthy for dep in dependencies.values())
     return HealthReport(

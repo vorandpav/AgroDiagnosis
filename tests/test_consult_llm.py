@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from src.services.consult_llm import OpenAIChatCompleter
+from src.consult_service.llm import OpenAIChatCompleter
 
 
 def test_adapter_reads_a_tool_call() -> None:
