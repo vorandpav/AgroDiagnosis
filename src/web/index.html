@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Диагноз по фото</title>
+    <link rel="stylesheet" href="/consult-assets/consult.css" />
+  </head>
+  <body>
+    <main class="wrap">
+      <header class="intro">
+        <p class="eyebrow">AgroDiagnosis</p>
+        <h1>Диагноз по фото</h1>
+        <p class="lead">Снимок листа и любой вопрос: теплица, полив, пятна, что делать дальше.</p>
+      </header>
+      <form id="consult-form">
+        <label class="drop" id="consult-drop" for="consult-file">
+          <input id="consult-file" name="file" type="file" accept="image/jpeg,image/png" required />
+          <img id="consult-preview" alt="" hidden />
+          <span class="drop-copy">
+            <span class="drop-title">Прикрепите фото</span>
+            <span class="drop-hint">Перетащите снимок сюда или нажмите, чтобы выбрать</span>
+          </span>
+        </label>
+        <div class="composer">
+          <label class="sr-only" for="consult-note">Вопрос</label>
+          <textarea
+            id="consult-note"
+            name="note"
+            maxlength="2000"
+            rows="2"
+            placeholder="Задайте любой вопрос"
+          ></textarea>
+          <button id="consult-submit" type="submit">
+            <span class="submit-label">Спросить</span>
+          </button>
+        </div>
+      </form>
+      <p id="consult-pending" class="pending" hidden>
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="consult-pending-text">Смотрю снимок</span>
+      </p>
+      <p id="consult-error" hidden></p>
+      <section id="consult-result" hidden>
+        <figure class="photo">
+          <img id="consult-image" alt="Фото с рамками листьев" />
+        </figure>
+        <div id="consult-message" class="answer"></div>
+        <h2>Что на снимке</h2>
+        <ul id="consult-leaves" class="cards"></ul>
+        <h2>Откуда совет</h2>
+        <ul id="consult-citations" class="links"></ul>
+        <h2>Что модель искала</h2>
+        <ul id="consult-queries" class="queries"></ul>
+      </section>
+    </main>
+    <script src="/consult-assets/consult.js"></script>
+  </body>
+</html>
