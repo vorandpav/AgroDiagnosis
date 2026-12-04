@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Диагноз по фото</title>
+    <link rel="stylesheet" href="/consult-assets/consult.css" />
+  </head>
+  <body>
+    <main class="wrap">
+      <h1>Диагноз по фото</h1>
+      <p class="lead">
+        Снимок листа и, если есть, как вы его выращиваете: теплица, полив, влажность.
+      </p>
+      <form id="consult-form">
+        <label for="consult-file">Фото</label>
+        <input id="consult-file" name="file" type="file" accept="image/jpeg,image/png" required />
+        <label for="consult-note">Как выращиваете</label>
+        <textarea id="consult-note" name="note" maxlength="2000" rows="4"></textarea>
+        <button id="consult-submit" type="submit">Спросить</button>
+      </form>
+      <p id="consult-error" hidden></p>
+      <section id="consult-result" hidden>
+        <img id="consult-image" alt="Фото с рамками листьев" />
+        <p id="consult-message"></p>
+        <h2>Листья</h2>
+        <ul id="consult-leaves"></ul>
+        <h2>Запросы к справочнику</h2>
+        <ul id="consult-queries"></ul>
+        <h2>Фрагменты справочника</h2>
+        <ul id="consult-citations"></ul>
+      </section>
+    </main>
+    <script src="/consult-assets/consult.js"></script>
+  </body>
+</html>

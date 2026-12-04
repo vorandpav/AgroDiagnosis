@@ -253,6 +253,13 @@ def queue_wait_span() -> Iterator[Span]:
         yield span
 
 
+@contextmanager
+def consult_span() -> Iterator[Span]:
+    """Open a consult span for one photo request."""
+    with trace.get_tracer(__name__).start_as_current_span("consult") as span:
+        yield span
+
+
 def _sdk_disabled() -> bool:
     """Return whether the OpenTelemetry SDK is switched off."""
     return os.environ.get("OTEL_SDK_DISABLED", "").strip().lower() == "true"

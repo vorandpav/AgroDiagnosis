@@ -5,14 +5,16 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.staticfiles import StaticFiles
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.metrics import NoOpMeterProvider
 from starlette.responses import Response
 
 from src import config, logging_config, telemetry
-from src.api import evaluate, health, hello, tasks
+from src.api import consult, consult_page, evaluate, health, hello, tasks
 from src.db.database import create_database
 from src.db.task_results import initialize_results
 from src.messaging.broker import (
@@ -22,6 +24,7 @@ from src.messaging.broker import (
     evaluate_task_queue,
     task_queue,
 )
+from src.services.guides import load_guide_index
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +49,7 @@ def create_app() -> FastAPI:
         telemetry.setup_telemetry(settings.inference_min_seconds)
 
         app.state.settings = settings
+        app.state.guide_index = load_guide_index(settings.guides_dir)
 
         database = await create_database(settings)
         await database.declare_table(initialize_results)
@@ -116,6 +120,13 @@ def create_app() -> FastAPI:
     app.include_router(health.router)
     app.include_router(tasks.router)
     app.include_router(evaluate.router)
+    app.include_router(consult.router)
+    app.include_router(consult_page.router)
+    app.mount(
+        "/consult-assets",
+        StaticFiles(directory=str(Path(__file__).resolve().parent / "web")),
+        name="consult-assets",
+    )
     FastAPIInstrumentor.instrument_app(app, meter_provider=NoOpMeterProvider())
     return app
 

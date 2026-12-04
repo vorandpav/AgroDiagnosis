@@ -6,7 +6,7 @@ Contains project settings loaded from environment variables and .env configurati
 from pathlib import Path
 from typing import Self
 
-from pydantic import Field, model_validator
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,7 +25,12 @@ class Settings(BaseSettings):
         mlflow_model_alias: Alias resolved at startup (e.g. champion).
     """
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        populate_by_name=True,
+    )
 
     app_name: str = "agrodiagnosis"
     version: str = "0.1.0"
@@ -68,6 +73,16 @@ class Settings(BaseSettings):
         ),
     )
     task_storage_dir: Path = Path("task-data")
+    guides_dir: Path = Path("knowledge/guides")
+    llm_base_url: str = "https://ftii.llm.actcognitive.org/v1"
+    llm_model: str = "bonsai2-27b"
+    llm_api_key: str = Field(default="", validation_alias=AliasChoices("API_KEY", "LLM_API_KEY"))
+    consult_confidence_threshold: float = Field(default=0.70, ge=0, le=1)
+    consult_max_leaves: int = Field(default=32, ge=1)
+    consult_bbox_padding: float = Field(default=0.08, ge=0, le=1)
+    consult_search_top_k: int = Field(default=4, ge=1)
+    consult_max_searches: int = Field(default=4, ge=1)
+    consult_timeout_seconds: float = Field(default=120.0, gt=0)
     inference_min_seconds: float = Field(default=1.0, ge=0, allow_inf_nan=False)
     publish_timeout_seconds: float = Field(default=5.0, gt=0, allow_inf_nan=False)
     publish_retry_delay_seconds: float = Field(
