@@ -2,9 +2,10 @@
 
 from enum import StrEnum
 from pathlib import PurePosixPath
+from typing import Self
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class HelloResponse(BaseModel):
@@ -193,3 +194,103 @@ class EvaluationFlowResult(BaseModel):
     status_code: int
     response: EvaluationResponse | None = None
     error: EvaluationError | None = None
+
+
+class GuideSection(StrEnum):
+    """Section of a growing-guide page stored in the TF-IDF index."""
+
+    identity = "identity"
+    symptoms = "symptoms"
+    conditions = "conditions"
+    cultural = "cultural"
+    chemical = "chemical"
+
+
+class GuideHit(BaseModel):
+    """One retrieved growing-guide fragment."""
+
+    source_url: str
+    crop: str
+    disease: str
+    section: GuideSection
+    text: str
+    score: float = Field(ge=0)
+
+
+class GuideChunk(BaseModel):
+    """One indexed section of a growing guide."""
+
+    source_url: str
+    crop: str
+    disease: str
+    section: GuideSection
+    pathogen: str
+    text: str
+
+
+class ConsultStatus(StrEnum):
+    """Outcome of a consult from the user's point of view."""
+
+    rejected = "rejected"
+    diagnosed = "diagnosed"
+
+
+class AdviceStatus(StrEnum):
+    """Whether treatment text is allowed for one leaf."""
+
+    withheld = "withheld"
+    cited = "cited"
+
+
+class LeafBox(BaseModel):
+    """Normalized leaf box, origin at the top-left of the original photo."""
+
+    x_min: float = Field(ge=0, le=1)
+    y_min: float = Field(ge=0, le=1)
+    x_max: float = Field(ge=0, le=1)
+    y_max: float = Field(ge=0, le=1)
+
+    @model_validator(mode="after")
+    def area_is_positive(self) -> Self:
+        """Reject a reversed or zero-area box."""
+        if self.x_max <= self.x_min or self.y_max <= self.y_min:
+            raise ValueError("leaf box must have positive area")
+        return self
+
+
+class LeafView(BaseModel):
+    """One leaf drawn on the consult image."""
+
+    index: int = Field(ge=0)
+    bbox: LeafBox
+    label: str = Field(min_length=1)
+    confidence: float = Field(ge=0, le=1)
+    advice: AdviceStatus
+    model_version: str = Field(min_length=1)
+
+
+class ConsultResponse(BaseModel):
+    """Body of a completed consult, including a domain rejection."""
+
+    status: ConsultStatus
+    message: str = Field(min_length=1)
+    annotated_image_base64: str | None = None
+    leaves: list[LeafView] = Field(default_factory=list)
+    queries: list[str] = Field(default_factory=list)
+    citations: list[GuideHit] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def status_matches_payload(self) -> Self:
+        """Keep the rejected and diagnosed shapes apart."""
+        if self.status is ConsultStatus.rejected:
+            if (
+                self.annotated_image_base64 is not None
+                or self.leaves
+                or self.queries
+                or self.citations
+            ):
+                raise ValueError("rejected consult carries only a message")
+            return self
+        if not self.annotated_image_base64 or not self.leaves:
+            raise ValueError("diagnosed consult carries an image and at least one leaf")
+        return self
