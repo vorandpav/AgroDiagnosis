@@ -1,0 +1,26 @@
+{
+  "status": "diagnosed",
+  "message": "Похоже на листовую плесень томата. В теплице не мочите листья.",
+  "annotated_image_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "leaves": [
+    {
+      "index": 0,
+      "bbox": {"x_min": 0.1, "y_min": 0.2, "x_max": 0.6, "y_max": 0.8},
+      "label": "Tomato/Leaf_mold",
+      "confidence": 0.91,
+      "advice": "cited",
+      "model_version": "3"
+    }
+  ],
+  "queries": ["tomato leaf mold greenhouse", "overhead irrigation tomato"],
+  "citations": [
+    {
+      "source_url": "https://pnwhandbooks.org/node/2833/print",
+      "crop": "Tomato",
+      "disease": "Leaf mold",
+      "section": "cultural",
+      "text": "Tomato / Leaf mold / cultural. Avoid overhead irrigation.",
+      "score": 0.42
+    }
+  ]
+}

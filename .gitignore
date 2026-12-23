@@ -44,3 +44,19 @@ training/multirun/
 
 # MLflow
 deploy/mlflow/mlartifacts/
+
+# Downloaded growing guides. Rebuild: uv run python -m src.scripts.ingest_guides
+knowledge/guides/**
+!knowledge/guides/.gitkeep
+
+# Personal oral-defense notes
+agents_defense.md
+agents_defence.md
+
+# Tasks
+task-data/**
+!task-data/README.md
+!task-data/scripts/
+!task-data/scripts/**
+task-data/scripts/**/__pycache__/
+task-data/scripts/**/*.pyc
